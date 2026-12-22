@@ -1,59 +1,50 @@
-WinMultiDVD
+# WinMultiDVD 1.5.1
 
-용량이 큰 Windows 10 및 Windows 11 설치 ISO 파일을 표준 4.7GB 공DVD 규격에 맞게 여러 장으로 분할하여 부팅 가능한 ISO로 만들어 주는 GUI 유틸리티입니다.
-7-Zip이나 oscdimg 같은 외부 프로그램을 별도로 설치할 필요 없이, Windows에 기본 내장된 DISM과 IMAPI2 기능만을 사용하여 동작합니다. 본 프로젝트는 AI의 도움을 받아 만들어졌습니다.
+Windows 설치 ISO가 DVD 한 장에 안 들어가서 만든 도구입니다.
+ISO를 고르면 여러 장으로 나눠 주고, 설치할 때는 안내대로 DVD만 갈아 끼우면 됩니다.
+Windows에 기본으로 있는 DISM과 IMAPI2만 씁니다. 만들 때 AI의 도움을 받았습니다.
 
-주요 기능
+## 만들기
+1. ZIP을 풀고 `Start.bat`을 실행합니다. 관리자 권한이 필요합니다.
+2. **찾아보기**로 ISO를 고르고 **시작**을 누릅니다.
+3. 같은 폴더에 생긴 `원본이름_DVD1.iso`, `_DVD2.iso` …를 구우면 끝입니다.
 
-• 표준 DVD 규격 자동 분할: 원본 ISO의 크기를 계산하여 4.7GB 공DVD 2장 또는 그 이상의 디스크로 자동 분할합니다.
-• BIOS 및 UEFI 동시 부팅 지원: 구형 Legacy BIOS(MBR) 환경과 최신 UEFI(GPT) 환경 모두에서 부팅할 수 있도록 부트 섹터를 구성합니다.
-• 디스크 교체 자동 감지: 설치 과정 중 DVD 1번 복사가 끝나면 교체 안내 화면이 표시되며, DVD 2번을 넣으면 별도의 키 입력 없이 자동으로 인식하여 복사를 진행합니다.
-• 설치 후 임시 폴더 자동 정리: Windows 설치가 완료되고 첫 바탕화면에 진입하면 복사해 두었던 C:\Win_Temp 임시 폴더를 자동으로 삭제합니다.
+## 설치하기
+DVD 1번으로 부팅한 뒤, 디스크를 새로 밀지(Y) 기존 NTFS 볼륨을 쓸지(N) 고릅니다.
+파일 복사가 끝날 때마다 다음 DVD를 넣어 주세요. 설치가 끝나고 처음 로그온하면 임시 폴더 `Win_Temp`는 알아서 지워집니다.
 
-사용 방법
+## 꼭 읽어 주세요
+- **Y를 고르면 그 디스크는 전부 지워집니다.**
+- 설치 화면에서 임시 파일이 있는 파티션은 포맷하거나 삭제하면 안 됩니다.
+- **기존 DVD 청소**는 폴더 안의 ISO를 원본까지 모두 지웁니다.
+- `Win_Temp`라는 이름의 폴더는 어느 드라이브에 있든 지워지니 미리 옮겨 두세요.
+- Windows 11은 공식적으로 UEFI가 필요합니다.
 
-1. Start.bat 파일을 실행합니다. 관리자 권한이 자동으로 요청됩니다.
-2. 찾아보기 버튼을 눌러 원본 Windows 10 또는 Windows 11 .iso 파일을 선택합니다.
-3. 시작 버튼을 누르고 ISO 생성이 완료될 때까지 기다립니다.
-4. 생성된 MultiDVD_Output 폴더 안의 DVD1.iso, DVD2.iso 파일을 ImgBurn이나 Windows 기본 디스크 이미지 버너를 이용해 표준 4.7GB 공DVD에 기록합니다.
+## 라이선스
+MIT License. Microsoft와는 관계없는 개인 프로젝트이며, Windows 이미지와 라이선스는 들어 있지 않습니다.
 
-설치 시 주의사항
+# WinMultiDVD 1.5.1
 
-1. 대상 PC를 DVD 1번으로 부팅하면 설치 파일이 자동으로 C:\Win_Temp 경로로 복사됩니다.
-2. 화면 안내에 따라 DVD 2번으로 교체하면 나머지 파일 복사가 마무리되고 Windows 설치 마법사가 실행됩니다.
-3. 파티션 선택 화면에서 C: 드라이브를 포맷하거나 삭제하지 말고 그대로 선택한 상태에서 다음 버튼을 눌러야 합니다. 파티션을 포맷할 경우 미리 복사해 둔 설치 파일이 함께 삭제되어 설치가 중단됩니다.
+I made this because Windows install ISOs no longer fit on a single DVD.
+Pick an ISO, and it splits it across several discs. During setup, just swap discs when asked.
+It uses only DISM and IMAPI2, which come with Windows. Built with help from AI.
 
-고지사항 및 라이선스
+## Creating the discs
+1. Unzip and run `Start.bat` (administrator rights required).
+2. Click **찾아보기** (Browse), choose your ISO, then click **시작** (Start).
+3. Burn `<name>_DVD1.iso`, `_DVD2.iso`, and so on from the same folder.
 
-• Windows는 미국 및 기타 국가에서 등록된 Microsoft Corporation의 등록상표이며, 본 프로젝트는 Microsoft와 무관한 개인 오픈소스 도구입니다.
-• 본 소프트웨어는 MIT License에 따라 배포됩니다.
+## Installing
+Boot from disc 1 and choose whether to wipe a disk (Y) or use an existing NTFS volume (N).
+Insert each disc when prompted. The temporary `Win_Temp` folder is removed at your first logon.
 
-WinMultiDVD (English)
+## Please read
+- **Choosing Y erases the entire selected disk.**
+- Do not format or delete the partition holding the temporary files.
+- **기존 DVD 청소** (Clean old DVDs) deletes every ISO in the folder, including the source.
+- Any folder named `Win_Temp` on any drive will be deleted, so move yours first.
+- Windows 11 officially requires UEFI.
+- The program's interface is in Korean.
 
-A GUI utility that splits oversized Windows 10 and Windows 11 installation ISO images into multiple bootable standard 4.7GB DVD ISOs.
-It relies solely on built-in Windows features (DISM and IMAPI2) without requiring third-party tools such as 7-Zip or oscdimg. This project was created with the assistance of AI.
-
-Key Features
-
-• Automatic DVD Splitting: Calculates the source ISO size and splits it into two or more standard 4.7GB DVDs.
-• Dual BIOS & UEFI Boot: Configures boot sectors to support both legacy BIOS (MBR) and modern UEFI (GPT) systems.
-• Automatic Disc-Swap Detection: Prompts for disc replacement after DVD 1 finishes copying and automatically detects DVD 2 upon insertion without requiring keyboard input.
-• Post-Install Automatic Cleanup: Automatically removes the temporary C:\Win_Temp folder upon reaching the desktop after Windows installation completes.
-
-How to Use
-
-1. Run Start.bat. Administrator privileges will be requested automatically.
-2. Click 찾아보기 (Browse) and select your original Windows 10 or Windows 11 .iso file.
-3. Click 시작 (Start) and wait until the ISO generation process finishes.
-4. Burn the generated DVD1.iso and DVD2.iso files inside the MultiDVD_Output folder onto standard 4.7GB DVDs using ImgBurn or the built-in Windows Disc Image Burner.
-
-Installation Notes
-
-1. Boot the target PC from DVD 1. The installer will automatically copy setup files to C:\Win_Temp.
-2. When prompted on screen, swap to DVD 2 to complete the file copy and launch the Windows Setup wizard.
-3. On the partition selection screen, do not format or delete the C: drive—select it as-is and click Next. Formatting the partition will erase the copied setup files and interrupt the installation.
-
-Disclaimer & License
-
-• Windows is a registered trademark of Microsoft Corporation in the United States and other countries. This project is an independent open-source utility and is not affiliated with Microsoft Corporation.
-• Distributed under the MIT License.
+## License
+MIT License. A personal project, not affiliated with Microsoft. No Windows images or licenses are included.
