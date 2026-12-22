@@ -1,394 +1,378 @@
 ﻿Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$NL = [Environment]::NewLine
-$Q  = [char]34
-
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Start-Process powershell.exe -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $Q$PSCommandPath$Q" -Verb RunAs
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`""
     exit
 }
 
+$NL = [Environment]::NewLine
 $BaseDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-$WorkDir = Join-Path $BaseDir "MultiDVD_Output"
-
-$form = New-Object System.Windows.Forms.Form
-$form.Text = "WinMultiDVD"
-$form.Size = New-Object System.Drawing.Size(640, 465)
-$form.StartPosition = "CenterScreen"; $form.FormBorderStyle = "FixedDialog"; $form.MaximizeBox = $false
-
-$lbl = New-Object System.Windows.Forms.Label
-$lbl.Text = "원본 Windows ISO 파일을 선택하세요:"; $lbl.Location = New-Object System.Drawing.Point(20, 15); $lbl.AutoSize = $true
-$form.Controls.Add($lbl)
-
-$txt = New-Object System.Windows.Forms.TextBox
-$txt.Location = New-Object System.Drawing.Point(20, 40); $txt.Size = New-Object System.Drawing.Size(490, 25); $txt.ReadOnly = $true
-$form.Controls.Add($txt)
-
-$btnB = New-Object System.Windows.Forms.Button
-$btnB.Text = "찾아보기"; $btnB.Location = New-Object System.Drawing.Point(520, 38); $btnB.Size = New-Object System.Drawing.Size(85, 25)
-$btnB.Add_Click({
-    $ofd = New-Object System.Windows.Forms.OpenFileDialog; $ofd.Filter = "ISO (*.iso)|*.iso"
-    if ($ofd.ShowDialog() -eq "OK") { $txt.Text = $ofd.FileName }
-})
-$form.Controls.Add($btnB)
-
-$stLbl = New-Object System.Windows.Forms.Label
-$stLbl.Text = "ISO 경로 : $WorkDir"; $stLbl.Location = New-Object System.Drawing.Point(20, 75); $stLbl.Size = New-Object System.Drawing.Size(585, 20)
-$form.Controls.Add($stLbl)
-
-$pBar = New-Object System.Windows.Forms.ProgressBar
-$pBar.Location = New-Object System.Drawing.Point(20, 100); $pBar.Size = New-Object System.Drawing.Size(585, 22)
-$form.Controls.Add($pBar)
-
-$log = New-Object System.Windows.Forms.TextBox
-$log.Location = New-Object System.Drawing.Point(20, 135); $log.Size = New-Object System.Drawing.Size(585, 235)
-$log.Multiline = $true; $log.ScrollBars = "Vertical"; $log.ReadOnly = $true
-$log.BackColor = [System.Drawing.Color]::FromArgb(18, 18, 18); $log.ForeColor = [System.Drawing.Color]::FromArgb(0, 255, 102)
-$log.Font = New-Object System.Drawing.Font("Consolas", 9)
-$log.Text = "[SYSTEM] 준비됨" + $NL
-$form.Controls.Add($log)
-
-$btnInfo = New-Object System.Windows.Forms.Button
-$btnInfo.Text = "정보"
-$btnInfo.Location = New-Object System.Drawing.Point(20, 386)
-$btnInfo.Size = New-Object System.Drawing.Size(85, 25)
-$btnInfo.Add_Click({
-    $msg = "WinMultiDVD는 대용량 Windows 설치 ISO 이미지를 표준 DVD 규격에 맞게 여러 장으로 분할·패키징하는 유틸리티입니다." + $NL + $NL + "Windows는 미국 및 기타 국가에서 등록된 Microsoft Corporation의 등록상표이며, 본 프로젝트는 Microsoft와 무관한 오픈소스 도구입니다."
-    [System.Windows.Forms.MessageBox]::Show($msg, "프로그램 정보", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
-})
-$form.Controls.Add($btnInfo)
-
-$btnClose = New-Object System.Windows.Forms.Button
-$btnClose.Text = "닫기"
-$btnClose.Location = New-Object System.Drawing.Point(520, 386)
-$btnClose.Size = New-Object System.Drawing.Size(85, 25)
-$btnClose.Add_Click({
-    if ($Sync.Running) {
-        $ans = [System.Windows.Forms.MessageBox]::Show("현재 ISO 생성 작업이 진행 중입니다. 정말 종료하시겠습니까?", "종료 확인", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
-        if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-    }
-    $form.Close()
-})
-$form.Controls.Add($btnClose)
+$WorkDir = Join-Path $BaseDir "MultiDVD_Work"
 
 $Sync = [hashtable]::Synchronized(@{
     Logs = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
-    Status = "ISO 경로 : $WorkDir"
-    Progress = 0
-    Running = $false
-    Done = $false
-    ErrorMsg = ""
+    Status = "ISO 저장 위치 : $BaseDir"; Progress = 0; Running = $false; Done = $false; ErrorMsg = ""; Discs = 0; Cancel = $false
 })
+
+function New-Control($type, $text, $x, $y, $w, $h) {
+    $c = New-Object "System.Windows.Forms.$type"
+    $c.Text = $text
+    $c.Location = New-Object System.Drawing.Point($x, $y)
+    $c.Size = New-Object System.Drawing.Size($w, $h)
+    $form.Controls.Add($c)
+    return $c
+}
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text = "WinMultiDVD v1.5.1"
+$form.Size = New-Object System.Drawing.Size(640, 465)
+$form.StartPosition = "CenterScreen"; $form.FormBorderStyle = "FixedDialog"; $form.MaximizeBox = $false
+
+$null = New-Control Label "원본 Windows ISO 파일을 선택하세요:" 20 15 585 20
+$txt = New-Control TextBox "" 20 40 490 25
+$txt.ReadOnly = $true
+$btnB = New-Control Button "찾아보기" 520 38 85 25
+$stLbl = New-Control Label $Sync.Status 20 75 585 20
+$pBar = New-Control ProgressBar "" 20 100 585 22
+$log = New-Control TextBox "" 20 135 585 235
+$log.Multiline = $true; $log.ScrollBars = "Vertical"; $log.ReadOnly = $true
+$log.BackColor = [System.Drawing.Color]::FromArgb(18, 18, 18)
+$log.ForeColor = [System.Drawing.Color]::FromArgb(0, 255, 102)
+$log.Font = New-Object System.Drawing.Font("Consolas", 9)
+$log.Text = "[SYSTEM] 준비됨 (v1.5.1)$NL"
+$btnInfo = New-Control Button "정보" 20 386 85 25
+$btnS = New-Control Button "시작" 425 386 85 25
+$btnClean = New-Control Button "기존 DVD 청소" 115 386 110 25
+$btnClose = New-Control Button "닫기" 520 386 85 25
+
+$btnB.Add_Click({
+    $ofd = New-Object System.Windows.Forms.OpenFileDialog
+    $ofd.Filter = "ISO (*.iso)|*.iso"
+    if ($ofd.ShowDialog() -eq "OK") { $txt.Text = $ofd.FileName }
+})
+
+$btnInfo.Add_Click({
+    $msg = "WinMultiDVD v1.5.1$NL대용량 Windows 설치 ISO를 여러 장의 DVD용 ISO로 분할합니다.$NL$NL" +
+           "Windows는 Microsoft Corporation의 등록상표이며, 본 프로젝트는 Microsoft와 무관한 오픈소스 도구입니다."
+    [void][System.Windows.Forms.MessageBox]::Show($msg, "프로그램 정보")
+})
+
+$btnClose.Add_Click({ $form.Close() })
+
+$btnClean.Add_Click({
+    $files = @(Get-ChildItem -LiteralPath $BaseDir -File | Where-Object { $_.Extension -eq ".iso" })
+    if (-not $files) {
+        [void][System.Windows.Forms.MessageBox]::Show("지울 ISO 파일이 없습니다.", "청소")
+        return
+    }
+    $list = ($files | ForEach-Object { $_.Name }) -join $NL
+    $ans = [System.Windows.Forms.MessageBox]::Show("이 폴더의 모든 ISO를 삭제할까요? 원본 ISO도 포함됩니다.$NL$NL$list", "기존 DVD 청소", "YesNo", "Warning")
+    if ($ans -ne "Yes") { return }
+    foreach ($f in $files) {
+        try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $log.AppendText("[청소] 삭제: $($f.Name)$NL") }
+        catch { $log.AppendText("[청소] 삭제 실패: $($f.Name) (사용 중인지 확인하세요)$NL") }
+    }
+})
+
+function Confirm-Cancel {
+    $d = New-Object System.Windows.Forms.Form
+    $d.Text = "취소 확인"; $d.ClientSize = New-Object System.Drawing.Size(300, 110)
+    $d.StartPosition = "CenterParent"; $d.FormBorderStyle = "FixedDialog"
+    $d.MaximizeBox = $false; $d.MinimizeBox = $false
+    $l = New-Object System.Windows.Forms.Label
+    $l.Text = "만들기가 취소됩니다."; $l.AutoSize = $true; $l.Location = New-Object System.Drawing.Point(20, 25)
+    $quit = New-Object System.Windows.Forms.Button
+    $quit.Text = "끝내기"; $quit.Location = New-Object System.Drawing.Point(110, 65); $quit.DialogResult = "Yes"
+    $keep = New-Object System.Windows.Forms.Button
+    $keep.Text = "계속하기"; $keep.Location = New-Object System.Drawing.Point(200, 65); $keep.DialogResult = "No"
+    $d.Controls.AddRange(@($l, $quit, $keep))
+    $d.AcceptButton = $keep; $d.CancelButton = $keep
+    $answer = $d.ShowDialog($form)
+    $d.Dispose()
+    return ($answer -eq "Yes")
+}
+
+$form.Add_FormClosing({
+    param($s, $e)
+    if (-not $Sync.Running) { return }
+    $e.Cancel = $true
+    if ($Sync.Cancel -or -not (Confirm-Cancel) -or -not $Sync.Running) { return }
+    $Sync.Cancel = $true
+    $btnClose.Enabled = $false
+    $Sync.Status = "취소하는 중입니다. 정리가 끝날 때까지 기다려 주세요."
+    Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" |
+        Where-Object { $_.Name -in "dism.exe", "robocopy.exe" } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+})
+
+$Worker = {
+    $ErrorActionPreference = 'Stop'
+    $Limit = 4700000000
+    $Ext = Join-Path $WorkDir "Extract"
+    $Mnt = Join-Path $WorkDir "Mount"
+    $isoMounted = $false
+    $wimMounted = $false
+
+    function BLog($m) { [void]$Sync.Logs.Add($m) }
+
+    function Test-Cancel { if ($Sync.Cancel) { throw "사용자가 취소했습니다." } }
+
+    function Invoke-Native([string]$Exe, [string[]]$ArgList, [int]$MaxOk = 0) {
+        Test-Cancel
+        & $Exe @ArgList | ForEach-Object { if ($_) { BLog "  $_" } }
+        Test-Cancel
+        if ($LASTEXITCODE -lt 0 -or $LASTEXITCODE -gt $MaxOk) { throw "$Exe 실패 (코드 $LASTEXITCODE)" }
+    }
+
+    function Copy-AsCp949([string]$Src, [string]$Dst) {
+        $bytes = [IO.File]::ReadAllBytes($Src)
+        $cp949 = [Text.Encoding]::GetEncoding(949)
+        try { $text = (New-Object Text.UTF8Encoding($false, $true)).GetString($bytes) }
+        catch { $text = $cp949.GetString($bytes) }
+        $text = $text.TrimStart([char]0xFEFF) -replace "`r?`n", "`r`n"
+        [IO.File]::WriteAllText($Dst, $text, $cp949)
+    }
+
+    function New-Iso([string]$Src, [string]$Out, [string]$Vol, [bool]$Boot) {
+        $fsi = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
+        $fsi.ChooseImageDefaultsForMediaType(12)
+        $fsi.FileSystemsToCreate = 4
+        $fsi.FreeMediaBlocks = 4000000
+        $fsi.VolumeName = $Vol
+        Test-Cancel
+        $streams = @()
+        $res = $null
+        try {
+        if ($Boot) {
+            $list = New-Object System.Collections.ArrayList
+            foreach ($b in @(@(0, "boot\etfsboot.com"), @(0xEF, "efi\microsoft\boot\efisys.bin"))) {
+                $path = Join-Path $Src $b[1]
+                if (-not (Test-Path -LiteralPath $path)) {
+                    if ($b[0] -eq 0) { BLog "[INFO] BIOS 부팅 파일 없음. UEFI 전용으로 만듭니다."; continue }
+                    throw "UEFI 부팅 파일이 없습니다: $path"
+                }
+                $st = New-Object -ComObject ADODB.Stream
+                $st.Open(); $st.Type = 1; $st.LoadFromFile($path)
+                $streams += $st
+                $bo = New-Object -ComObject IMAPI2FS.BootOptions
+                $bo.PlatformId = $b[0]
+                $bo.AssignBootImage($st)
+                $bo.Emulation = 0
+                [void]$list.Add($bo.PSObject.BaseObject)
+            }
+            $fsi.BootImageOptionsArray = [object[]]$list.ToArray()
+        }
+        $fsi.Root.AddTree($Src, $false)
+        $res = $fsi.CreateResultImage()
+        [IsoSaver]::Save($res.ImageStream, $Out, $Sync)
+        } finally {
+            foreach ($st in $streams) { $st.Close() }
+            if ($res) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($res) }
+            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($fsi)
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        }
+        Test-Cancel
+        $len = (Get-Item -LiteralPath $Out).Length
+        if ($len -gt $Limit) { throw ("{0} 용량이 DVD 한도를 넘습니다 ({1:N0} 바이트)" -f (Split-Path $Out -Leaf), $len) }
+    }
+
+    try {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+public class IsoSaver {
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void SHCreateStreamOnFileEx(string file, uint mode, uint attr, bool create, IStream template, out IStream stream);
+    public static void Save(object comStream, string path, System.Collections.Hashtable sync) {
+        IStream src = (IStream)comStream;
+        IStream dst;
+        SHCreateStreamOnFileEx(path, 0x1002, 0x80, true, null, out dst);
+        IntPtr written = Marshal.AllocHGlobal(8);
+        try {
+            do {
+                if ((bool)sync["Cancel"]) throw new OperationCanceledException();
+                src.CopyTo(dst, 4194304, IntPtr.Zero, written);
+            } while (Marshal.ReadInt64(written) > 0);
+            dst.Commit(0);
+        }
+        finally { Marshal.FreeHGlobal(written); Marshal.ReleaseComObject(dst); Marshal.ReleaseComObject(src); }
+    }
+}
+"@
+        $LoaderSrc = Join-Path $BaseDir "payloads\Loader.bat"
+        $CleanSrc = Join-Path $BaseDir "payloads\SetupComplete.cmd"
+        if (-not (Test-Path -LiteralPath $LoaderSrc) -or -not (Test-Path -LiteralPath $CleanSrc)) {
+            throw "payloads 폴더에 Loader.bat 과 SetupComplete.cmd 가 필요합니다."
+        }
+
+        $Sync.Status = "[0/5] 기존 작업 폴더 정리 중..."
+        if (Test-Path -LiteralPath $Mnt) {
+            & dism.exe /Unmount-Image "/MountDir:$Mnt" /Discard | Out-Null
+            & dism.exe /Cleanup-Wim | Out-Null
+        }
+        if (Test-Path -LiteralPath $WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurse -Force }
+        New-Item -ItemType Directory -Path $Ext, $Mnt -Force | Out-Null
+
+        $Sync.Status = "[1/5] ISO 추출 중..."; $Sync.Progress = 15
+        BLog "[STEP 1] ISO를 마운트해 복사합니다."
+        $img = Mount-DiskImage -ImagePath $IsoPath -PassThru
+        $isoMounted = $true
+        $letter = ($img | Get-Volume).DriveLetter
+        if (-not $letter) { throw "마운트한 ISO의 드라이브 문자를 찾을 수 없습니다." }
+        Invoke-Native robocopy.exe @("${letter}:\", $Ext, "/E", "/R:3", "/W:5", "/NJH", "/NJS", "/NP", "/NDL") 7
+        Dismount-DiskImage -ImagePath $IsoPath | Out-Null
+        $isoMounted = $false
+        Test-Cancel
+        Get-ChildItem -LiteralPath $Ext -Recurse -File -Force | ForEach-Object { $_.IsReadOnly = $false }
+
+        $Sync.Status = "[2/5] 설치 이미지 확인 및 분할 중..."; $Sync.Progress = 40
+        $wim = Join-Path $Ext "sources\install.wim"
+        $esd = Join-Path $Ext "sources\install.esd"
+        $swm = Join-Path $Ext "sources\install.swm"
+        $bootWim = Join-Path $Ext "sources\boot.wim"
+        if (-not (Test-Path -LiteralPath $bootWim)) { throw "boot.wim 이 없습니다. Windows 설치 ISO인지 확인하세요." }
+        if ((Test-Path -LiteralPath $esd) -and -not (Test-Path -LiteralPath $wim)) {
+            foreach ($i in (Get-WindowsImage -ImagePath $esd)) {
+                BLog (" -> Index {0} 변환 중" -f $i.ImageIndex)
+                Invoke-Native dism.exe @("/Export-Image", "/SourceImageFile:$esd", "/SourceIndex:$($i.ImageIndex)", "/DestinationImageFile:$wim", "/Compress:max")
+            }
+            Remove-Item -LiteralPath $esd -Force
+        }
+        if (-not (Test-Path -LiteralPath $wim)) { throw "install.wim 또는 install.esd 가 없습니다." }
+
+        $total = (Get-ChildItem -LiteralPath $Ext -Recurse -File -Force | Measure-Object Length -Sum).Sum
+        if ($total -le ($Limit - 60MB)) {
+            $Sync.Status = "[4/5] 단일 DVD1.iso 생성 중..."; $Sync.Progress = 70
+            New-Iso $Ext (Join-Path $WorkDir "DVD1.iso") "WIN_DVD1" $true
+            $count = 1
+        } else {
+            $other = $total - (Get-Item -LiteralPath $wim).Length
+            $splitMB = [int][math]::Min(3750, [math]::Floor(($Limit - $other) / 1MB) - 60)
+            if ($splitMB -lt 500) { throw "install 이미지를 제외한 파일이 너무 커서 DVD1에 담을 수 없습니다." }
+            BLog " -> 분할 크기: $splitMB MB"
+            Invoke-Native dism.exe @("/Split-Image", "/ImageFile:$wim", "/SWMFile:$swm", "/FileSize:$splitMB")
+            Remove-Item -LiteralPath $wim -Force
+            $count = @(Get-ChildItem -Path (Join-Path $Ext "sources") -Filter "install*.swm").Count
+            if ($count -lt 2) { throw "분할 결과가 올바르지 않습니다." }
+            BLog " -> 총 $count 장"
+
+            $Sync.Status = "[3/5] 부팅 이미지 수정 중..."; $Sync.Progress = 60
+            $wimMounted = $true
+            Invoke-Native dism.exe @("/Mount-Image", "/ImageFile:$bootWim", "/Index:2", "/MountDir:$Mnt")
+            $sys = Join-Path $Mnt "Windows\System32"
+            $ini = "[LaunchApps]", "%SYSTEMDRIVE%\Windows\System32\wpeinit.exe",
+                   "%SYSTEMDRIVE%\Windows\System32\cmd.exe, /c %SYSTEMDRIVE%\Windows\System32\Loader.bat"
+            Set-Content -LiteralPath (Join-Path $sys "winpeshl.ini") -Value $ini -Encoding ASCII
+            Copy-AsCp949 $LoaderSrc (Join-Path $sys "Loader.bat")
+            $oem = [IO.Path]::Combine($Ext, 'sources', '$OEM$', '$$', 'Setup', 'Scripts')
+            [void][IO.Directory]::CreateDirectory($oem)
+            Copy-AsCp949 $CleanSrc (Join-Path $oem "SetupComplete.cmd")
+            Invoke-Native dism.exe @("/Unmount-Image", "/MountDir:$Mnt", "/Commit")
+            $wimMounted = $false
+
+            $Sync.Status = "[4/5] ISO $count 장 생성 중..."; $Sync.Progress = 75
+            for ($n = 2; $n -le $count; $n++) {
+                $disc = Join-Path $WorkDir "Disc$n"
+                $src = Join-Path $disc "sources"
+                New-Item -ItemType Directory -Path $src -Force | Out-Null
+                Move-Item -LiteralPath (Join-Path $Ext "sources\install$n.swm") -Destination $src
+                if ($n -eq $count) { New-Item -ItemType File -Path (Join-Path $src "LAST_DISC.TAG") | Out-Null }
+                BLog " -> DVD$n.iso 생성 중..."
+                New-Iso $disc (Join-Path $WorkDir "DVD$n.iso") "WIN_DVD$n" $false
+                Remove-Item -LiteralPath $disc -Recurse -Force
+            }
+            BLog " -> DVD1.iso 생성 중..."
+            New-Iso $Ext (Join-Path $WorkDir "DVD1.iso") "WIN_DVD1" $true
+        }
+
+        Test-Cancel
+        # ISO는 Start.bat 폴더에 저장한다. 같은 이름이 있으면 덮어쓰지 않고 (2), (3)을 붙인다.
+        $base = [IO.Path]::GetFileNameWithoutExtension($IsoPath)
+        $prefix = $base
+        $k = 2
+        while (Get-ChildItem -LiteralPath $BaseDir | Where-Object { $_.Name -match ('^' + [regex]::Escape($prefix) + '_DVD\d+\.iso$') }) {
+            $prefix = "$base ($k)"
+            $k++
+        }
+        foreach ($n in 1..$count) {
+            Move-Item -LiteralPath (Join-Path $WorkDir "DVD$n.iso") -Destination (Join-Path $BaseDir "${prefix}_DVD$n.iso")
+        }
+        Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+        $Sync.Prefix = $prefix
+        $Sync.Discs = $count; $Sync.Progress = 100
+        $Sync.Status = "[5/5] 완료: $BaseDir"
+        BLog "[SUCCESS] 총 $count 장의 ISO를 만들었습니다."
+    } catch {
+        if ($Sync.Cancel) { BLog "[CANCEL] 취소 요청을 처리합니다." }
+        else {
+        $Sync.ErrorMsg = $_.Exception.Message
+        $Sync.Status = "오류가 발생했습니다."
+        BLog "[ERROR] $($Sync.ErrorMsg)"
+        }
+    } finally {
+        if ($wimMounted) { & dism.exe /Unmount-Image "/MountDir:$Mnt" /Discard | Out-Null }
+        if ($isoMounted) { Dismount-DiskImage -ImagePath $IsoPath -ErrorAction SilentlyContinue | Out-Null }
+        if ($Sync.Cancel) {
+            & dism.exe /Cleanup-Wim | Out-Null
+            [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+            Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $WorkDir) { $Sync.ErrorMsg = "취소했지만 일부 파일이 남았습니다: $WorkDir" }
+        }
+        $Sync.Done = $true
+    }
+}
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 150
 $timer.Add_Tick({
     while ($Sync.Logs.Count -gt 0) {
-        $line = $Sync.Logs.Item(0)
+        $log.AppendText([string]$Sync.Logs[0] + $NL)
         $Sync.Logs.RemoveAt(0)
-        $log.AppendText($line + $NL)
-        $log.SelectionStart = $log.Text.Length
-        $log.ScrollToCaret()
     }
     $stLbl.Text = $Sync.Status
-    if ($Sync.Progress -ge 0 -and $Sync.Progress -le 100) { $pBar.Value = $Sync.Progress }
+    $pBar.Value = $Sync.Progress
     if ($Sync.Done) {
         $Sync.Done = $false
-        $btnS.Enabled = $true
-        $btnB.Enabled = $true
-        if ($Sync.ErrorMsg) {
-            [System.Windows.Forms.MessageBox]::Show($Sync.ErrorMsg, "오류")
-        } else {
-            [System.Windows.Forms.MessageBox]::Show("디스크를 다만들었습니다. MultiDVD_Output 폴더에서 ISO 파일을 확인하세요.", "완료")
+        $Sync.Running = $false
+        $script:ps.Dispose(); $script:rs.Dispose()
+        $btnS.Enabled = $true; $btnB.Enabled = $true; $btnClean.Enabled = $true
+        $btnClose.Text = "닫기"; $btnClose.Enabled = $true
+        if ($Sync.Cancel) {
+            if ($Sync.ErrorMsg) { [void][System.Windows.Forms.MessageBox]::Show($Sync.ErrorMsg, "취소") }
+            $form.Close()
+            return
         }
+        if ($Sync.ErrorMsg) { [void][System.Windows.Forms.MessageBox]::Show($Sync.ErrorMsg, "오류") }
+        else { [void][System.Windows.Forms.MessageBox]::Show("$($Sync.Prefix)_DVD1.iso 부터 $($Sync.Discs)장을 만들었습니다.", "완료") }
     }
 })
-$timer.Start()
-
-$btnS = New-Object System.Windows.Forms.Button
-$btnS.Text = "시작"
-$btnS.Location = New-Object System.Drawing.Point(425, 386)
-$btnS.Size = New-Object System.Drawing.Size(85, 25)
 
 $btnS.Add_Click({
     if (-not $txt.Text -or $Sync.Running) { return }
-    $IsoPath = $txt.Text
-    $IsoSize = (Get-Item $IsoPath).Length
-    $IsoSizeGB = [math]::Round($IsoSize / 1GB, 2)
-    if ($IsoSize -le 4670000000) {
-        $log.AppendText(("[INFO] 선택하신 ISO 용량({0} GB)은 표준 4.7GB DVD 1장에 그대로 들어갑니다." -f $IsoSizeGB) + $NL)
-        [System.Windows.Forms.MessageBox]::Show(("선택하신 파일({0} GB)은 분할 없이 공DVD 1장에 그대로 구우시면 됩니다." -f $IsoSizeGB), "분할 불필요")
+    $size = (Get-Item -LiteralPath $txt.Text).Length
+    if ($size -le 4700000000) {
+        [void][System.Windows.Forms.MessageBox]::Show("이 ISO는 분할 없이 4.7GB DVD 1장에 구우면 됩니다.", "분할 불필요")
         return
     }
+    $btnS.Enabled = $false; $btnB.Enabled = $false; $btnClean.Enabled = $false; $log.Clear()
+    $Sync.Running = $true; $Sync.Done = $false; $Sync.ErrorMsg = ""; $Sync.Progress = 5; $Sync.Cancel = $false
+    $btnClose.Text = "취소"
 
-    $btnS.Enabled = $false; $btnB.Enabled = $false; $log.Clear()
-    $Sync.Running = $true; $Sync.Done = $false; $Sync.ErrorMsg = ""; $Sync.Progress = 5
-
-    $rs = [runspacefactory]::CreateRunspace()
-    $rs.ApartmentState = "STA"
-    $rs.ThreadOptions = "ReuseThread"
-    $rs.Open()
-    $rs.SessionStateProxy.SetVariable("Sync", $Sync)
-    $rs.SessionStateProxy.SetVariable("IsoPath", $IsoPath)
-    $rs.SessionStateProxy.SetVariable("IsoSizeGB", $IsoSizeGB)
-    $rs.SessionStateProxy.SetVariable("WorkDir", $WorkDir)
-
-    $ps = [powershell]::Create()
-    $ps.Runspace = $rs
-    $ps.AddScript({
-        $NL = [Environment]::NewLine
-        function BLog($m) { [void]$Sync.Logs.Add($m) }
-
-        Add-Type -TypeDefinition @"
-using System;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
-public class IsoWriter {
-    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
-    static extern void SHCreateStreamOnFileEx(string pszFile, uint grfMode, uint dwAttributes, bool fCreate, IStream pstmTemplate, out IStream ppstm);
-    public static void Save(object comStream, string path) {
-        IStream src = (IStream)comStream; IStream dst;
-        SHCreateStreamOnFileEx(path, 0x1002, 0x80, true, null, out dst);
-        src.CopyTo(dst, long.MaxValue, IntPtr.Zero, IntPtr.Zero);
-        dst.Commit(0);
-        Marshal.ReleaseComObject(dst); Marshal.ReleaseComObject(src);
+    $script:rs = [runspacefactory]::CreateRunspace()
+    $script:rs.ApartmentState = "STA"
+    $script:rs.ThreadOptions = "ReuseThread"
+    $script:rs.Open()
+    foreach ($v in @{ Sync = $Sync; IsoPath = $txt.Text; BaseDir = $BaseDir; WorkDir = $WorkDir }.GetEnumerator()) {
+        $script:rs.SessionStateProxy.SetVariable($v.Key, $v.Value)
     }
-    public static void InjectUefiBoot(string isoPath, string efisysPath) {
-        if (!File.Exists(efisysPath)) return;
-        byte[] efiBytes = File.ReadAllBytes(efisysPath);
-        if (efiBytes.Length < 512) return;
-        byte[] sig = new byte[512];
-        Array.Copy(efiBytes, 0, sig, 0, 512);
-
-        using (FileStream fs = new FileStream(isoPath, FileMode.Open, FileAccess.ReadWrite)) {
-            uint efiLba = 0;
-            byte[] buf = new byte[2048];
-            long totalSectors = fs.Length / 2048;
-            for (long s = 20; s < totalSectors; s++) {
-                fs.Seek(s * 2048, SeekOrigin.Begin);
-                if (fs.Read(buf, 0, 2048) < 512) break;
-                bool match = true;
-                for (int i = 0; i < 512; i++) {
-                    if (buf[i] != sig[i]) { match = false; break; }
-                }
-                if (match) { efiLba = (uint)s; break; }
-            }
-            if (efiLba == 0) return;
-
-            fs.Seek(17L * 2048, SeekOrigin.Begin);
-            fs.Read(buf, 0, 2048);
-            uint catLba = BitConverter.ToUInt32(buf, 71);
-
-            byte[] cat = new byte[2048];
-            fs.Seek((long)catLba * 2048, SeekOrigin.Begin);
-            fs.Read(cat, 0, 2048);
-
-            ushort efiSectors = (ushort)((efiBytes.Length + 2047) / 2048);
-            cat[64] = 0x91;
-            cat[65] = 0xEF;
-            cat[66] = 0x01; cat[67] = 0x00;
-
-            cat[96] = 0x88;
-            cat[97] = 0x00;
-            Array.Copy(BitConverter.GetBytes(efiSectors), 0, cat, 102, 2);
-            Array.Copy(BitConverter.GetBytes(efiLba), 0, cat, 104, 4);
-
-            fs.Seek((long)catLba * 2048, SeekOrigin.Begin);
-            fs.Write(cat, 0, 2048);
-        }
-    }
-}
-"@
-
-        function New-DualBootIso {
-            param ([string]$Src, [string]$Out, [string]$Vol, [bool]$Boot = $false)
-            $fsi = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
-            $fsi.FileSystemsToCreate = 7
-            $fsi.ChooseImageDefaultsForMediaType(12)
-            $fsi.VolumeName = $Vol
-
-            if ($Boot) {
-                $biosBoot = Join-Path $Src "boot\etfsboot.com"
-                if (Test-Path $biosBoot) {
-                    $st1 = New-Object -ComObject ADODB.Stream
-                    $st1.Open(); $st1.Type = 1; $st1.LoadFromFile($biosBoot)
-                    $bo1 = New-Object -ComObject IMAPI2FS.BootOptions
-                    $bo1.PlatformId = 0
-                    $bo1.AssignBootImage($st1)
-                    $fsi.BootImageOptions = $bo1
-                }
-            }
-
-            $fsi.Root.AddTree($Src, $false)
-            $res = $fsi.CreateResultImage()
-            [IsoWriter]::Save($res.ImageStream, $Out)
-            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($res) | Out-Null
-            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($fsi) | Out-Null
-            [System.GC]::Collect()
-
-            if ($Boot) {
-                $uefiBoot = Join-Path $Src "efi\microsoft\boot\efisys.bin"
-[IsoWriter]::InjectUefiBoot($Out, $uefiBoot)
-}
-}
-try {
-$Sync.Status = "[0/5] 기존 임시 파일 초기화 청소 중... 잠시만 기다려 주세요."
-BLog "[INIT] 기존 작업 폴더 및 마운트 잔여물을 정리중입니다."
-if (Test-Path "$WorkDir\Mount") {
-dism.exe /Unmount-Image /MountDir:"$WorkDir\Mount" /Discard | Out-Null
-dism.exe /Cleanup-Wim | Out-Null
-}
-if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
-$Ext = "$WorkDir\Extract"; $Mnt = "$WorkDir\Mount"
-New-Item -ItemType Directory -Path $Ext, $Mnt -Force | Out-Null
-$Sync.Status = "[1/5] ISO를 추출 중입니다."; $Sync.Progress = 15
-BLog ("[STEP 1] ISO를 마운트후 복사중입니다. ({0} GB) -> {1}" -f $IsoSizeGB, $Ext)
-$m = Mount-DiskImage -ImagePath $IsoPath -PassThru
-$drv = ($m | Get-Volume).DriveLetter + ":"
-robocopy "$drv" "$Ext" /E /NJH /NJS /NP | ForEach-Object { if ($PSItem) { BLog ("  " + $PSItem) } }
-Dismount-DiskImage -ImagePath $IsoPath | Out-Null
-Get-ChildItem $Ext -Recurse -File | ForEach-Object { $PSItem.IsReadOnly = $false }
-$Sync.Progress = 35
-$Sync.Status = "[2/5] 이미지를 최적 용량으로 분할 중입니다."; $Sync.Progress = 45
-BLog "[STEP 2] install.esd / install.wim 확인 및 최적 분할을 계산 중입니다."
-$wim = "$Ext\sources\install.wim"; $esd = "$Ext\sources\install.esd"; $swm = "$Ext\sources\install.swm"
-if ((Test-Path $esd) -and (-not (Test-Path $wim))) {
-Get-WindowsImage -ImagePath $esd | ForEach-Object {
-$idx = $PSItem.ImageIndex
-BLog (" -> Index {0} 추출 중입니다." -f $idx)
-dism.exe /Export-Image /SourceImageFile:"$esd" /SourceIndex:$idx /DestinationImageFile:"$wim" /Compress:max | ForEach-Object { if ($PSItem) { BLog ("  " + $PSItem) } }
-}
-Remove-Item $esd -Force
-}
-$WimSizeMB = [math]::Ceiling((Get-Item $wim).Length / 1MB)
-$SplitMB = 3750
-if ($WimSizeMB -le 7900) {
-$HalfMB = [math]::Ceiling($WimSizeMB / 2) + 50
-if ($HalfMB -le 3750) { $SplitMB = $HalfMB }
-}
-BLog (" -> WIM 총 용량: {0} MB / 디스크당 최적 분할 크기: {1} MB" -f $WimSizeMB, $SplitMB)
-dism.exe /Split-Image /ImageFile:"$wim" /SWMFile:"$swm" /FileSize:$SplitMB | ForEach-Object { if ($PSItem) { BLog ("  " + $PSItem) } }
-Remove-Item $wim -Force
-$SwmFiles = @(Get-ChildItem "$Ext\sources\install*.swm" | Sort-Object Name)
-$TotalDiscs = $SwmFiles.Count
-BLog (" -> 총 {0} 장의 디스크 구성이 감지되었습니다." -f $TotalDiscs)
-$Sync.Progress = 65
-if ($TotalDiscs -le 1) {
-BLog "[INFO] 1장 분량이므로 순정 듀얼 부트 DVD1.iso만 생성합니다."
-$Sync.Status = "[4/5] 단일 DVD1.iso 생성 중..."
-New-DualBootIso $Ext "$WorkDir\DVD1.iso" "WIN_DVD1" $true
-Remove-Item "$WorkDir\Extract", "$WorkDir\Mount" -Recurse -Force -ErrorAction SilentlyContinue
-$Sync.Progress = 100
-$Sync.Status = "[5/5] 완료! DVD 1장 분량으로 생성됨"
-return
-}
-$Sync.Status = "[3/5] 부팅 이미지를 수정중입니다."
-BLog ("[STEP 3] boot.wim을 패치중입니다.")
-dism.exe /Mount-Image /ImageFile:"$Ext\sources\boot.wim" /Index:2 /MountDir:"$Mnt" | ForEach-Object { if ($PSItem) { BLog ("  " + $PSItem) } }
-$IniContent = "[LaunchApps]" + $NL + "%SYSTEMDRIVE%\Windows\System32\cmd.exe, /c %SYSTEMDRIVE%\Windows\System32\Loader.bat"
-Set-Content "$Mnt\Windows\System32\winpeshl.ini" $IniContent -Encoding ASCII
-$OemDir = [System.IO.Path]::Combine($Ext, 'sources', '$OEM$', '$$', 'Setup', 'Scripts')
-[System.IO.Directory]::CreateDirectory($OemDir) | Out-Null
-$CleanCmd = '@echo off' + $NL + 'reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v "CleanWinTemp" /t REG_SZ /d "cmd.exe /c rmdir /s /q C:\Win_Temp" /f'
-$CmdFile = [System.IO.Path]::Combine($OemDir, 'SetupComplete.cmd')
-[System.IO.File]::WriteAllText($CmdFile, $CleanCmd, [System.Text.Encoding]::ASCII)
-$bat = @(
-'@echo off',
-'if "%1"=="RUN" goto :MAIN',
-'reg add HKCU\Console /v QuickEdit /t REG_DWORD /d 0 /f > nul 2>&1',
-'start "" /wait cmd.exe /c "%~f0" RUN',
-'exit',
-':MAIN',
-'title WinMultiDVD ',
-'color 1F',
-'cls',
-'set DVD=',
-'for %%d in (D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %%d:\sources\install.swm set DVD=%%d:',
-'set TGT=',
-'for /f "tokens=3" %%v in (''echo list volume ^| diskpart ^| find /i "Partition"'') do (',
-'    if not "%%v"=="" if not "%%v"=="X" if not exist %%v:\sources\install.swm (',
-'        set TGT=%%v:',
-'        goto :CP',
-'    )',
-')',
-'echo 새 내장 디스크가 감지됐습니다. 부팅 모드(UEFI/BIOS) 확인 후 파티션을 자동으로 생성 하고있습니다.',
-'wpeutil UpdateBootInfo > nul 2>&1',
-'reg query HKLM\System\CurrentControlSet\Control /v PEFirmwareType | find "0x2" > nul',
-'if %errorlevel%==0 (',
-'    echo  -> UEFI 모드가 감지되었습니다. GPT 파티션 구조를 생성 중입니다.',
-'    (echo select disk 0&echo clean&echo convert gpt&echo create partition efi size=200&echo format quick fs=fat32&echo create partition msr size=16&echo create partition primary&echo format quick fs=ntfs&echo assign letter=C&echo exit) > X:\dp.txt',
-') else (',
-'    echo  -> Legacy BIOS 모드가 감지됐습니다. MBR 파티션 구조를 생성하고 있습니다.',
-'    (echo select disk 0&echo clean&echo create partition primary&echo format quick fs=ntfs&echo assign letter=C&echo active&echo exit) > X:\dp.txt',
-')',
-'diskpart /s X:\dp.txt > nul',
-'set TGT=C:',
-':CP',
-("echo [1/{0}] DVD 1번 파일을 %TGT%\Win_Temp 로 복사 중입니다." -f $TotalDiscs),
-'mkdir %TGT%\Win_Temp > nul 2>&1',
-'robocopy %DVD%\ %TGT%\Win_Temp /E /NDL /NJH /NJS'
-)
-for ($n = 2; $n -le $TotalDiscs; $n++) {
-$prev = $n - 1
-$bat += @(
-'cls',
-'echo ============================================================================',
-("echo   디스크 교체를 대기중입니다. DVD {0}번 복사가 완료되었습니다." -f $prev),
-("echo   기존 디스크를 빼고 [DVD {0} 번]을 삽입하면 자동으로 다음 단계로 넘어갑니다." -f $n),
-'echo ============================================================================',
-(":WAIT{0}" -f $n),
-("set DVD{0}=" -f $n),
-("for %%d in (D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %%d:\sources\install{0}.swm set DVD{0}=%%d:" -f $n),
-('if "%DVD{0}%"=="" (ping -n 2 127.0.0.1 > nul & goto :WAIT{0})' -f $n),
-'echo.',
-("echo [디스크를 감지했습니다. DVD {0} 번(install{0}.swm) 복사를 시작합니다." -f $n),
-('robocopy %DVD{0}%\sources %TGT%\Win_Temp\sources install{0}.swm /NDL /NJH /NJS' -f $n)
-)
-}
-$bat += @(
-'cls',
-'echo ============================================================================',
-'echo   설치준비가 완료되었습니다. 파티션 선택 화면에서 %TGT% 드라이브를',
-'echo   절대 [포맷]하거나 [삭제]하지 말고 바로 [다음]을 누르세요',
-'echo ============================================================================',
-'ping -n 4 127.0.0.1 > nul',
-'%TGT%\Win_Temp\setup.exe'
-)
-Set-Content "$Mnt\Windows\System32\Loader.bat" ($bat -join $NL) -Encoding Default
-dism.exe /Unmount-Image /MountDir:"$Mnt" /Commit | ForEach-Object { if ($PSItem) { BLog ("  " + $PSItem) } }
-$Sync.Progress = 80
-$Sync.Status = ("[4/5] 총 {0} 장의 ISO를 생성 중입니다." -f $TotalDiscs)
-BLog ("[STEP 4] DVD1.iso ~ DVD{0}.iso 패키징 중입니다." -f $TotalDiscs)
-for ($n = 2; $n -le $TotalDiscs; $n++) {
-$DiscDir = Join-Path $WorkDir ("Disc" + $n)
-$DiscSrc = Join-Path $DiscDir "sources"
-New-Item -ItemType Directory $DiscSrc -Force | Out-Null
-Move-Item ("$Ext\sources\install{0}.swm" -f $n) ($DiscSrc + "")
-BLog (" -> DVD{0}.iso 생성 중..." -f $n)
-New-DualBootIso $DiscDir (Join-Path $WorkDir ("DVD{0}.iso" -f $n)) ("WIN_DVD{0}" -f $n) $false
-}
-BLog " -> DVD1.iso 생성 중..."
-New-DualBootIso $Ext (Join-Path $WorkDir "DVD1.iso") "WIN_DVD1" $true
-BLog "[CLEAN] 임시 작업 폴더 정리 중..."
-Remove-Item "$WorkDir\Extract", "$WorkDir\Mount", "$WorkDir\Disc*" -Recurse -Force -ErrorAction SilentlyContinue
-$Sync.Progress = 100
-$Sync.Status = "[5/5] 디스크를 다만들었습니다. $WorkDir 을 확인하세요."
-BLog ("[SUCCESS] 총 {0} 장의 ISO를 만들었습니다." -f $TotalDiscs)
-} catch {
-$Sync.ErrorMsg = $PSItem.Exception.Message
-BLog ("[ERROR] " + $Sync.ErrorMsg)
-} finally {
-if ($IsoPath) { Dismount-DiskImage -ImagePath $IsoPath -ErrorAction SilentlyContinue | Out-Null }
-$Sync.Running = $false
-$Sync.Done = $true
-$ps.Dispose()
-$rs.Close()
-$rs.Dispose()
-}
-}) | Out-Null
-[void]$ps.BeginInvoke()
+    $script:ps = [powershell]::Create()
+    $script:ps.Runspace = $script:rs
+    [void]$script:ps.AddScript($Worker.ToString())
+    [void]$script:ps.BeginInvoke()
 })
-$form.Controls.Add($btnS)
-$form.ShowDialog()
+
+$timer.Start()
+[void]$form.ShowDialog()
